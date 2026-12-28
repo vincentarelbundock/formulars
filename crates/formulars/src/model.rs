@@ -60,9 +60,13 @@ impl FittedFormula {
             .ok_or(SelectionError::MissingRole(role))
     }
 
+    fn design_terms(&self) -> impl Iterator<Item = &FittedTerm> {
+        self.expressions.values().flat_map(FittedExpression::terms)
+    }
+
     /// The formula's terms including child formulas
     fn all_terms(&self) -> Vec<&Term> {
-        let terms = self.expressions.values().flat_map(FittedExpression::terms);
+        let terms = self.design_terms();
         let children = self
             .expressions
             .values()
@@ -227,6 +231,17 @@ impl From<FittedFormula> for FittedFormulas {
     }
 }
 
+/// A term before expansion into design columns. With codes, position p
+/// selects code p / k and value p % k, where k is the number of values
+/// (one implicit constant if empty). Without codes, p indexes values.
+/// Empty values without codes denote the intercept.
+pub struct DesignBlock<'a> {
+    pub names: Vec<&'a str>,
+    pub positions: Vec<usize>,
+    pub codes: Option<&'a Column>,
+    pub values: &'a [Column],
+}
+
 #[derive(Clone, Debug)]
 pub struct BuiltFormula {
     fitted: FittedFormula,
@@ -249,12 +264,23 @@ impl BuiltFormula {
         &self.fitted.formula
     }
 
+    /// Selected terms in design order, without constructing indicator columns.
+    pub fn design_blocks(&self) -> impl Iterator<Item = DesignBlock<'_>> {
+        self.fitted.design_terms().map(|term| {
+            let factor = term.term().source().map(|source| self.factors.get(source));
+            DesignBlock {
+                names: term.columns().map(|c| c.name()).collect(),
+                positions: term.selected.iter().copied().collect(),
+                codes: factor.and_then(|f| f.codes()),
+                values: factor.map_or(&[], |f| f.values()),
+            }
+        })
+    }
+
     pub fn design(&self) -> Result<DataFrame, ModelError> {
         let columns = self
             .fitted
-            .expressions
-            .values()
-            .flat_map(FittedExpression::terms)
+            .design_terms()
             .map(|term| self.data(term))
             .collect::<Result<Vec<_>, _>>()?;
 

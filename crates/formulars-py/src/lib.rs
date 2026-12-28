@@ -1,5 +1,6 @@
 use formulars::{ColumnSelection, SelectionError};
-use polars::prelude::{DataFrame, IntoSeries, PlSmallStr, Scalar};
+use polars::prelude::{Column, DataFrame, IntoSeries, PlSmallStr, Scalar};
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyIndexError, PyKeyError, PySyntaxError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyIterator, PyList, PyString, PyTuple, PyType};
@@ -401,6 +402,45 @@ impl BuiltFormulas {
     }
 }
 
+fn xtx_design<'py>(
+    py: Python<'py>,
+    model: &formulars::BuiltFormula,
+) -> PyResult<Bound<'py, PyAny>> {
+    let build = py.import("XtX")?.getattr("from_blocks").map_err(|_| {
+        pyo3::exceptions::PyImportError::new_err("backend='xtx' requires XtX with from_blocks")
+    })?;
+    let valid = model.is_valid();
+    let mask = valid.downcast_as_array().values();
+    // Send the shared validity mask once, keeping integer codes and shared buffers.
+    let series = |column: &Column| {
+        let s = column.as_materialized_series();
+        if s.null_count() > 0 && column.rechunk_validity().as_ref() == Some(mask) {
+            PySeries(s.with_validity(None))
+        } else {
+            PySeries(s.clone())
+        }
+    };
+    let blocks = PyList::empty(py);
+    for block in model.design_blocks() {
+        let item = PyDict::new(py);
+        item.set_item("names", block.names)?;
+        item.set_item("positions", block.positions)?;
+        item.set_item("codes", block.codes.map(series))?;
+        item.set_item(
+            "values",
+            block.values.iter().map(series).collect::<Vec<_>>(),
+        )?;
+        blocks.append(item)?;
+    }
+    let kwargs = PyDict::new(py);
+    if mask.unset_bits() == 0 {
+        kwargs.set_item("n", valid.len())?;
+    } else {
+        kwargs.set_item("valid", PySeries(valid.into_series()))?;
+    }
+    build.call((blocks,), Some(&kwargs))
+}
+
 #[pyclass(frozen, module = "formulars")]
 struct BuiltFormula {
     inner: formulars::BuiltFormula,
@@ -443,10 +483,17 @@ impl BuiltFormula {
         self.inner.formula().to_string()
     }
 
-    fn design(&self, py: Python<'_>) -> PyResult<PyDataFrame> {
-        py.detach(|| self.inner.design())
-            .map(PyDataFrame)
-            .map_err(value_error)
+    /// Return the selected columns as a Polars frame or an XtX design on valid rows.
+    #[pyo3(signature = (*, backend="polars"))]
+    fn design<'py>(&self, py: Python<'py>, backend: &str) -> PyResult<Bound<'py, PyAny>> {
+        match backend {
+            "polars" => {
+                let frame = py.detach(|| self.inner.design()).map_err(value_error)?;
+                PyDataFrame(frame).into_bound_py_any(py)
+            }
+            "xtx" => xtx_design(py, &self.inner),
+            _ => Err(PyValueError::new_err("backend must be 'polars' or 'xtx'")),
+        }
     }
 
     fn is_valid(&self) -> PySeries {

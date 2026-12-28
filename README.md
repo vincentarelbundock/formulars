@@ -52,3 +52,25 @@ The library is inspired by the Python tradition of Wilkinson formulas and users 
     - [Fixed effect encoding](https://lrberge.github.io/fixest/articles/fixest_walkthrough.html), for example `y ~ x | category`
     - [Multiple estimation](https://lrberge.github.io/fixest/articles/multiple_estimations.html), for example `y ~ sw(x, category)`
     - [Categorical interactions](https://lrberge.github.io/fixest/reference/i.html), for example `y ~ i(category, x, ref='a')`
+
+### Optional XtX backend
+
+With [XtX](https://github.com/vincentarelbundock/XtX) installed, use
+`backend="xtx"` to compute products directly from factor codes and numeric
+columns. The default `design()` still returns a Polars DataFrame.
+
+```python
+predictors = model.select(formulars.Role.Independent)
+X = predictors.design(backend="xtx")
+gram = X.crossprod()
+X_new = predictors.transform(data.head(2)).design(backend="xtx")
+```
+
+The returned `XtX.Design` contains the selected columns in formulars order
+on rows where `model.is_valid()` is true. Its `index` gives their zero-based
+positions. Apply the same mask to outcomes and weights. Select predictors
+before conversion to exclude responses and fixed-effect codes. Use formulars
+for transformations on new data, since the design has no Formulaic model spec.
+
+The adapter requires a build of XtX exposing `XtX.from_blocks`. Only
+`backend="xtx"` imports XtX.

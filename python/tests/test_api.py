@@ -361,3 +361,18 @@ print(model.transform(data).fixed_effects[0].codes.to_list())
         check=True,
     )
     assert result.stdout.decode().strip() == "[2, 1, 0]"
+
+
+def test_design_backend():
+    model = formulars.parse("x").fit(polars.DataFrame({"x": [1, 2]}))[0]
+    assert_frame_equal(model.design(), model.design(backend="polars"))
+    with pytest.raises(ValueError, match="backend"):
+        model.design(backend="unknown")  # ty: ignore[no-matching-overload]
+
+
+def test_xtx_is_optional(monkeypatch, data):
+    model = formulars.parse("x").fit(data)[0]
+    monkeypatch.setitem(sys.modules, "XtX", None)
+    assert isinstance(model.design(), polars.DataFrame)
+    with pytest.raises(ImportError, match="XtX"):
+        model.design(backend="xtx")

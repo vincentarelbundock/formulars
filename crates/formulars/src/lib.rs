@@ -10,7 +10,8 @@ pub use self::formula::{
     FormulaColumn, Formulas, Role, Term, TransformCall, ValidationError,
 };
 pub use model::{
-    BuiltFormula, BuiltFormulas, FittedFormula, FittedFormulas, ModelError, SelectionError,
+    BuiltFormula, BuiltFormulas, DesignBlock, FittedFormula, FittedFormulas, ModelError,
+    SelectionError,
 };
 pub use parse::{parse, parse_many};
 pub use selection::ColumnSelection;
